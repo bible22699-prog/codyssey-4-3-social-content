@@ -1,0 +1,333 @@
+{
+  "name": "4-3 소셜 콘텐츠 자동 생성",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "소셜 콘텐츠 자동 생성",
+        "formDescription": "주제를 입력하면 인스타그램·블로그·X용 글과 대표 이미지가 노션에 저장됩니다.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "주제",
+              "placeholder": "예: 2026년 AI 트렌드",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "말투",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "친근한"
+                  },
+                  {
+                    "option": "전문적인"
+                  }
+                ]
+              },
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c0e943a1-51f4-4830-bac8-336f9af56817",
+      "name": "주제 입력 폼",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "5403ce8d-cf17-4bc2-a847-1e53c853480d"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.notion.com/v1/file_uploads",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"filename\": \"cover.jpg\",\n  \"content_type\": \"image/jpeg\"\n}",
+        "options": {}
+      },
+      "id": "c75b3610-cdfe-46b2-81a4-2f91c4cbf184",
+      "name": "노션 업로드 준비",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        230,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ role: 'user', parts: [{ text: '다음 주제로 소셜 미디어 대표 이미지를 만들 영어 이미지 프롬프트를 한 줄(40단어 이내)로 써라. 평면 일러스트, 부드러운 색, 정사각형 구도. 글자·로고·브랜드 마크·실존 인물 얼굴은 넣지 않는다. 프롬프트만 출력. 주제: ' + $('주제 입력 폼').first().json['주제'] }] }], generationConfig: { temperature: 0.7 } }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "57b4edd7-908e-4e82-abcb-eceeecb9dcbc",
+      "name": "이미지 프롬프트 만들기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://image.pollinations.ai/prompt/' + encodeURIComponent(($json.candidates[0].content.parts.map(p => p.text || '').join(' ').trim()) + ', flat illustration, no text, no letters, no logos') + '?width=1024&height=1024&nologo=true&model=flux&seed=' + Math.floor(Math.random() * 100000) }}",
+        "options": {
+          "timeout": 180000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "cc245b2b-b5a4-475c-bb49-1801079ad06b",
+      "name": "대표 이미지 생성",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        690,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.notion.com/v1/file_uploads/' + $('노션 업로드 준비').first().json.id + '/send' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d29907f3-9bf8-4b7a-8996-4de984cdbafc",
+      "name": "노션에 이미지 업로드",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 공통 지시문 + 플랫폼별 조건을 나눠서 3개 항목(인스타그램·블로그·X)을 만든다\nconst form = $('주제 입력 폼').first().json;\nconst topic = form['주제'];\nconst tone = form['말투'] || '친근한';\nconst uploadId = $('노션 업로드 준비').first().json.id;\n\n// 말투 설명 (보너스 A/B: 친근한 vs 전문적인)\nconst toneGuide = {\n  '친근한': '친근하고 가벼운 대화체(~해요)로, 독자에게 말을 걸듯이 쓴다.',\n  '전문적인': '전문적이고 신뢰감 있는 문어체(~합니다)로, 정리와 근거 중심으로 쓴다.'\n}[tone] || '';\n\n// 모든 플랫폼에 공통으로 들어가는 지시문\nconst common = [\n  '너는 한국어 소셜 미디어 콘텐츠 작가다.',\n  `주제: ${topic}`,\n  `말투: ${toneGuide}`,\n  '규칙: 확인되지 않은 통계·수치·인용·실존 인물의 발언을 지어내지 않는다. 다른 사람의 글을 베끼지 않고 새로 쓴다. 지정한 출력 형식 외의 설명은 붙이지 않는다.'\n].join('\\n');\n\n// 플랫폼마다 달라지는 부분 (형식 조건과 플랫폼 성격)\nconst platforms = [\n  {\n    platform: '인스타그램',\n    rule: [\n      '[인스타그램 게시물] 가볍고 감성적으로, 한눈에 읽히게 쓴다.',\n      '- 캡션: 2~3문장, 공백 포함 150자 이내, 이모지 1~3개',\n      '- 해시태그: 정확히 10개, 각 태그는 #으로 시작하고 공백으로 구분',\n      '- 출력 형식(두 줄):',\n      '캡션: (캡션)',\n      '해시태그: (해시태그 10개)'\n    ].join('\\n')\n  },\n  {\n    platform: '블로그',\n    rule: [\n      '[블로그 글] 검색해서 들어온 독자가 끝까지 읽도록 설명형으로 쓴다.',\n      '- 첫 줄: \"# 제목\"',\n      '- 소제목: \"## 소제목\" 형식으로 3개 이상',\n      '- 분량: 제목과 소제목 포함 공백 포함 700~1,000자',\n      '- 마지막 문단은 핵심 정리',\n      '- 마크다운 본문만 출력'\n    ].join('\\n')\n  },\n  {\n    platform: 'X',\n    rule: [\n      '[X(트위터) 게시물] 핵심 한 가지만 짧고 분명하게 쓴다.',\n      '- 한 단락, 공백 포함 200자 이내 (X 한도 280자보다 여유 있게)',\n      '- 해시태그 1~2개 포함',\n      '- 링크와 이모지는 넣지 않는다',\n      '- 게시물 본문만 출력'\n    ].join('\\n')\n  }\n];\n\nreturn platforms.map(p => ({\n  json: {\n    주제: topic,\n    말투: tone,\n    플랫폼: p.platform,\n    uploadId,\n    // Gemini API 요청 본문: 공통 지시문은 systemInstruction, 플랫폼 조건은 사용자 메시지\n    geminiBody: {\n      systemInstruction: { parts: [{ text: common }] },\n      contents: [{ role: 'user', parts: [{ text: p.rule }] }],\n      generationConfig: { temperature: 0.7 }\n    }\n  }\n}));\n"
+      },
+      "id": "98672b71-ba0c-486c-8052-ff8889b28e0e",
+      "name": "플랫폼 설정",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1150,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.geminiBody) }}",
+        "options": {
+          "timeout": 120000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2000
+            }
+          }
+        }
+      },
+      "id": "73127b62-e1c8-4a3a-ad97-7cd1bad3e753",
+      "name": "플랫폼별 글 생성",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1380,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// AI 결과의 형식 조건을 검사하고, 노션에 보낼 내용을 만든다\nconst DATABASE_ID = '43d6725d0036808faf2ae73dccb3dac9';\nconst settings = $('플랫폼 설정').all();\n\nreturn $input.all().map((item, i) => {\n  const src = settings[i].json;\n  // Gemini 응답에서 글만 꺼낸다\n  const parts = item.json.candidates?.[0]?.content?.parts || [];\n  const text = parts.filter(p => !p.thought).map(p => p.text || '').join('').trim();\n  const len = [...text].length;                       // 공백 포함 글자 수\n  const tags = (text.match(/#[^\\s#]+/g) || []).length; // 해시태그 개수\n\n  // 플랫폼별 형식 검사\n  let check;\n  if (src.플랫폼 === '인스타그램') {\n    check = `해시태그 ${tags}개 ${tags >= 8 && tags <= 12 ? 'OK' : '확인 필요(목표 10개 안팎)'} / ${len}자`;\n  } else if (src.플랫폼 === '블로그') {\n    const subs = (text.match(/^##\\s/gm) || []).length;\n    check = `${len}자 ${len >= 500 ? 'OK' : '확인 필요(500자 미만)'} / 소제목 ${subs}개 ${subs >= 1 ? 'OK' : '확인 필요'}`;\n  } else {\n    check = `${len}자 ${len <= 280 ? 'OK' : '확인 필요(280자 초과)'}`;\n  }\n\n  // 노션 텍스트 칸은 한 덩어리에 2,000자까지라 1,900자씩 나눈다\n  const chunks = [];\n  for (let s = 0; s < text.length; s += 1900) {\n    chunks.push({ type: 'text', text: { content: text.slice(s, s + 1900) } });\n  }\n\n  // 페이지 본문: 대표 이미지 + 글 (제목/소제목은 헤딩으로)\n  const blocks = [\n    { object: 'block', type: 'image', image: { type: 'file_upload', file_upload: { id: src.uploadId } } }\n  ];\n  for (const line of text.split('\\n')) {\n    const t = line.trim();\n    if (!t) continue;\n    let type = 'paragraph';\n    let content = t;\n    if (t.startsWith('## ')) { type = 'heading_2'; content = t.slice(3); }\n    else if (t.startsWith('# ')) { type = 'heading_1'; content = t.slice(2); }\n    blocks.push({ object: 'block', type, [type]: { rich_text: [{ type: 'text', text: { content: content.slice(0, 1900) } }] } });\n  }\n\n  return {\n    json: {\n      플랫폼: src.플랫폼,\n      형식검사: check,\n      notionBody: {\n        parent: { database_id: DATABASE_ID },\n        properties: {\n          '주제': { title: [{ text: { content: src.주제 } }] },\n          '플랫폼': { select: { name: src.플랫폼 } },\n          '말투': { select: { name: src.말투 } },\n          '본문': { rich_text: chunks.slice(0, 100) },\n          '형식 검사': { rich_text: [{ text: { content: check } }] },\n          '이미지': { files: [{ type: 'file_upload', file_upload: { id: src.uploadId }, name: '대표이미지.jpg' }] }\n        },\n        children: blocks.slice(0, 100)\n      }\n    }\n  };\n});\n"
+      },
+      "id": "2c6f93f4-fd3d-4461-b80b-c004620a6109",
+      "name": "형식 검사 및 노션 정리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1610,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.notion.com/v1/pages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.notionBody) }}",
+        "options": {}
+      },
+      "id": "408d5af1-cda9-4c5f-957d-0d214472538d",
+      "name": "노션에 플랫폼별 저장",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1840,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "주제 입력 폼": {
+      "main": [
+        [
+          {
+            "node": "노션 업로드 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "노션 업로드 준비": {
+      "main": [
+        [
+          {
+            "node": "이미지 프롬프트 만들기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "이미지 프롬프트 만들기": {
+      "main": [
+        [
+          {
+            "node": "대표 이미지 생성",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대표 이미지 생성": {
+      "main": [
+        [
+          {
+            "node": "노션에 이미지 업로드",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "노션에 이미지 업로드": {
+      "main": [
+        [
+          {
+            "node": "플랫폼 설정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "플랫폼 설정": {
+      "main": [
+        [
+          {
+            "node": "플랫폼별 글 생성",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "플랫폼별 글 생성": {
+      "main": [
+        [
+          {
+            "node": "형식 검사 및 노션 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "형식 검사 및 노션 정리": {
+      "main": [
+        [
+          {
+            "node": "노션에 플랫폼별 저장",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
